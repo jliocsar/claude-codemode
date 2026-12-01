@@ -27,7 +27,8 @@ codemode/guest.ts            # guestApi: the program's globals ($, read, write, 
 codemode/shorthands.ts       # host side of $, read, write, edit: quoting, relative paths, results parsed
 codemode/scratch.ts          # the server's own TMPDIR, gone servers' swept; imported first by server.ts
 codemode/install.ts          # `bun install` once per plugin directory: a pid lock, Bun's unpacking in our own dir
-codemode/vm.ts               # the VM, made again when it fails or its sidecar grows; context pool; host functions; tickets; keep
+codemode/vm.ts               # the VM: made by the first run, again when it fails or its sidecar grows, shut down when idle
+codemode/host-functions.ts   # what a program reaches the host through: tools, shorthands, runs; tickets; keep
 codemode/sidecar-memory.ts   # the sidecar process and its resident memory, from /proc
 codemode/relay.ts            # tool calls out as stdout lines, answers in from `/answer`; whole output; the call limit
 codemode/waiting.ts          # a promise waited on a while, durations as people say them, a call named in a message
@@ -36,7 +37,7 @@ codemode/png.ts              # Bun.Image's RGBA PNGs to pixels and back, for the
 codemode/catalog.ts          # tool input types from the generated d.ts, type-check prelude, search
 codemode/server.spec.ts      # `bun test`; spec-harness.ts spawns the real server and plays the plugin
 codemode/shorthands.spec.ts  # the shorthands, keep, runs, cap, background pictures, scratch directory
-codemode/memory.spec.ts      # sidecar memory flat over hundreds of runs; recycled when idle; servers of its own
+codemode/memory.spec.ts      # sidecar memory flat over hundreds of runs; recycled, and shut down when idle; servers of its own
 codemode/install.spec.ts     # one install for sessions started together; a killed one's lock and leftovers taken over
 codemode/spec-answers.ts     # the canned tool answers and fixture files the specs' stand-in engine uses
 codemode/package.json        # runtime deps only (secure-exec, typescript, zod), `bun install`ed on first session start
@@ -144,6 +145,12 @@ protocol alone.
   memory, resident alone read hundreds of MB low), the VM is made again in a new one; `keep` and
   the runs are on the host and stay. Never while a run is going: its evaluate and tickets would go,
   which is why a hung run has to end (above).
+- The VM is made by the first run, not at server start, and after 10 min with no run
+  (`CODEMODE_SIDECAR_IDLE_MS`, `0` for never) it is shut down with its sidecar the way a recycle
+  does it, and nothing made in its place: 9 sessions' sidecars held 2.5 GB, ~200 MB each even
+  with few runs, mostly swapped out (seen). The timer is armed when a run ends with none going; one
+  still going skips it. A run that starts during the shutdown waits for it, then makes a new VM.
+  The first run after costs ~0.9 s against ~25 ms warm (measured); `keep` stays on the host.
 - `$` is Bun Shell's API, not Bun: the guest is Secure Exec's V8, and a host-side `Bun.$` would
   skip every permission check. Each command is a relayed Bash call. Bash merges stderr into stdout
   and gives no exit code in its record: a failed command's text opens `Exit code N` (measured).

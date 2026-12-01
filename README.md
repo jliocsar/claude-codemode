@@ -43,6 +43,10 @@ one dim row per run summing up its tool calls, such as
 `↳ $ ×7 · Read · Edit · edited src/a.ts +2 −1 · $ npm test — exit 1`; `calls` adds a row per call,
 and `debug` sends those to the debug log. The model never reads them.
 
+The VM and its sidecar start with the first run and stop after 10 minutes with none (the next run
+starts them again in about a second); `CODEMODE_SIDECAR_IDLE_MS` sets another wait, `0` for never.
+`keep` values stay.
+
 The VM's temporary files live in `$TMPDIR/claude-codemode/<server pid>/`, removed when the server
 stops, and swept by the next server when it was killed.
 

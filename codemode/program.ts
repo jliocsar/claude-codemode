@@ -7,14 +7,8 @@ import { buildTypeCheckPrelude, type CatalogEntry, currentToolInputTypes } from 
 import { releaseContext, takeContext } from './context-pool.ts'
 import { stripTypes, typeErrors, withLastExpressionReturned } from './checker.ts'
 import { type JsonValue, type ModelImage, takeOutImages } from './image.ts'
-import {
-  guestPrelude,
-  NO_LIMIT_MS,
-  replaceVm,
-  type RunLookup,
-  type VmGeneration,
-  vmInUse,
-} from './vm.ts'
+import { guestPrelude, type RunLookup } from './host-functions.ts'
+import { NO_LIMIT_MS, replaceVm, type VmGeneration, vmInUse } from './vm.ts'
 
 // What the model reads: `text`, then each image in `images` as an image block.
 export type RunReply = { text: string; images: ModelImage[] }
@@ -112,7 +106,15 @@ async function respond(program: Program, runs: RunLookup): Promise<RunResponse> 
     }
   }
 
-  return evaluate(await vmInUse(runs), { ...program, code }, runs)
+  let vmUsed: VmGeneration
+
+  try {
+    vmUsed = await vmInUse(runs)
+  } catch (cause) {
+    return { ok: false, feedback: `the VM could not be made: ${String(cause)}`, stdout: '' }
+  }
+
+  return evaluate(vmUsed, { ...program, code }, runs)
 }
 
 // The program's value as JSON, the way the model reads it: Secure Exec fails

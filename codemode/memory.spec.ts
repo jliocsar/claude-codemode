@@ -1,5 +1,6 @@
-// The sidecar's memory over many runs, on real servers of their own: the
-// shared one in spec-harness.ts keeps the default limits, and these set them.
+// The sidecar's memory over many runs, and its idle shutdown, on real servers
+// of their own: the shared one in spec-harness.ts keeps the default limits,
+// and these set them.
 // Nothing here stands in for the VM or the sidecar.
 
 import { expect, test } from 'bun:test'
@@ -15,6 +16,7 @@ const MEASURED_RUNS_PER_LANE = 100
 const ALLOWED_GROWTH_BYTES = 40 * MB
 const RECYCLE_WAIT_MS = 15_000
 const SLOW_RUN_MS = 5_000
+const IDLE_MS = 300
 const CATALOG = [{ name: 'mcp__notes__search', description: 'Search notes by keyword.' }]
 
 const readyLineSchema = z.object({ socketPath: z.string() })
@@ -106,6 +108,21 @@ async function currentSidecar(server: TestServer) {
   }
 
   throw new Error('the server made no sidecar process')
+}
+
+// True once the server has no sidecar, false if one stays for RECYCLE_WAIT_MS.
+async function sidecarGone(server: TestServer) {
+  const deadline = Date.now() + RECYCLE_WAIT_MS
+
+  while (Date.now() < deadline) {
+    if ((await server.sidecar()) === undefined) {
+      return true
+    }
+
+    await Bun.sleep(50)
+  }
+
+  return false
 }
 
 // The sidecar once it is another process than `previous`, or undefined if it
@@ -204,4 +221,77 @@ test(
     }
   },
   { timeout: 120_000 },
+)
+
+test(
+  'an idle sidecar shuts down, and the next run makes it again, keep and all',
+  async () => {
+    const server = await startServer({ CODEMODE_SIDECAR_IDLE_MS: String(IDLE_MS) })
+
+    try {
+      // No sidecar until the first run.
+      expect(await server.sidecar()).toBeUndefined()
+      expect(await server.run("keep.set('answer', 42); 'kept'")).toBe('kept')
+      const first = await currentSidecar(server)
+
+      expect(await sidecarGone(server)).toBe(true)
+      expect(await server.run("keep.get('answer')")).toBe('42')
+      expect((await currentSidecar(server)).pid).not.toBe(first.pid)
+    } finally {
+      server.child.kill('SIGTERM')
+      await server.child.exited
+    }
+  },
+  { timeout: 60_000 },
+)
+
+test(
+  'a run going holds off the idle shutdown, and a run during one waits for it',
+  async () => {
+    const server = await startServer({
+      CODEMODE_SIDECAR_IDLE_MS: String(IDLE_MS),
+      CODEMODE_REPLY_WAIT_MS: '100',
+    })
+
+    try {
+      const slow = server.run(
+        `await new Promise((resolve) => setTimeout(resolve, ${SLOW_RUN_MS})); 'slow'`,
+      )
+      const held = await currentSidecar(server)
+      // Its end would arm the idle shutdown, were the slow run not going.
+      expect(await server.run('1 + 1')).toBe('2')
+      await Bun.sleep(IDLE_MS * 4)
+      expect((await currentSidecar(server)).pid).toBe(held.pid)
+      expect(await slow).toBe('slow')
+      expect(await sidecarGone(server)).toBe(true)
+
+      // Runs a little before, at and after the idle shutdown each get a VM.
+      for (const offsetMs of [-60, -20, 0, 10, 30, 80]) {
+        await Bun.sleep(IDLE_MS + offsetMs)
+        expect(await server.run(`${offsetMs} * 2`)).toBe(String(offsetMs * 2))
+      }
+    } finally {
+      server.child.kill('SIGTERM')
+      await server.child.exited
+    }
+  },
+  { timeout: 60_000 },
+)
+
+test(
+  'CODEMODE_SIDECAR_IDLE_MS=0 keeps the sidecar',
+  async () => {
+    const server = await startServer({ CODEMODE_SIDECAR_IDLE_MS: '0' })
+
+    try {
+      expect(await server.run('1 + 1')).toBe('2')
+      const held = await currentSidecar(server)
+      await Bun.sleep(2_000)
+      expect((await currentSidecar(server)).pid).toBe(held.pid)
+    } finally {
+      server.child.kill('SIGTERM')
+      await server.child.exited
+    }
+  },
+  { timeout: 60_000 },
 )

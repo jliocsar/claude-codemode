@@ -25,7 +25,8 @@ import {
   waitingCalls,
 } from './relay.ts'
 import { DEFAULT_TOOL_CALL_LIMIT_MS, formatDuration, settledWithin } from './waiting.ts'
-import { disposeVm, forgetTickets, recycleLargeSidecar, type RunLookup, vmInUse } from './vm.ts'
+import { forgetTickets, type RunLookup } from './host-functions.ts'
+import { recycleLargeSidecar, scheduleIdleShutdown, stopVm } from './vm.ts'
 
 // A run still going past REPLY_WAIT_MS: the plugin asks `/wait` for it again.
 type PendingReply = { pendingRunId: string }
@@ -185,6 +186,7 @@ function startRun(request: Omit<Program, 'signal'>, limits: RunLimits) {
       forgetRun(runId)
       forgetTickets(runId)
       void recycleLargeSidecar(runLookup)
+      scheduleIdleShutdown(runLookup)
     }
   })()
   runs.set(runId, {
@@ -268,7 +270,7 @@ async function replyWithin(runId: string): Promise<FinishedReply | PendingReply>
 async function stop() {
   await server.stop(true)
 
-  await disposeVm(await vmInUse(runLookup)).catch(() => undefined)
+  await stopVm().catch(() => undefined)
   await shutdown()
   removeScratch()
   process.exit(0)
@@ -287,6 +289,6 @@ setInterval(() => {
   }
 }, PARENT_CHECK_INTERVAL_MS).unref()
 
+// No VM yet: the first run makes it (vm.ts).
 warmUpChecker()
-await vmInUse(runLookup)
 process.stdout.write(`${READY_PREFIX}${JSON.stringify({ socketPath, pid: process.pid })}\n`)
