@@ -27,6 +27,7 @@ codemode/guest.ts            # guestApi: the program's globals ($, read, write, 
 codemode/shorthands.ts       # host side of $, read, write, edit: quoting, relative paths, results parsed
 codemode/scratch.ts          # the server's own TMPDIR, gone servers' swept; imported first by server.ts
 codemode/install.ts          # `bun install` once per plugin directory: a pid lock, Bun's unpacking in our own dir
+codemode/prune.ts            # after a version's install: older cached versions nothing holds open, removed
 codemode/vm.ts               # the VM: made by the first run, again when it fails or its sidecar grows, shut down when idle
 codemode/host-functions.ts   # what a program reaches the host through: tools, shorthands, runs; tickets; keep
 codemode/sidecar-memory.ts   # the sidecar process and its resident memory, from /proc
@@ -39,10 +40,12 @@ codemode/server.spec.ts      # `bun test`; spec-harness.ts spawns the real serve
 codemode/shorthands.spec.ts  # the shorthands, keep, runs, cap, background pictures, scratch directory
 codemode/memory.spec.ts      # sidecar memory flat over hundreds of runs; recycled, and shut down when idle; servers of its own
 codemode/install.spec.ts     # one install for sessions started together; a killed one's lock and leftovers taken over
+codemode/prune.spec.ts       # old versions removed unless held, current and newer kept, links never followed, no prune in a checkout
 codemode/spec-answers.ts     # the canned tool answers and fixture files the specs' stand-in engine uses
 codemode/package.json        # runtime deps only (secure-exec, typescript, zod), `bun install`ed on first session start
                              # until node_modules/.codemode-installed says one finished: a cut-short install broke every start
-package.json                 # dev tooling only: oxlint, oxfmt, begone-slop, typescript, @types/bun
+package.json                 # dev tooling only: oxlint, oxfmt, begone-slop, typescript, @types/bun;
+                             # its empty `overrides` keeps Claude Code's plugin install from installing them
 .githooks/                   # pre-commit and pre-push, wired by `prepare`
 .claude/settings.json        # developing this repo only: refuses Bash commands that skip the hooks
 ```
@@ -114,6 +117,23 @@ protocol alone.
   (25 of them, 4.5 GB, seen). install.ts holds a lock directory with its pid, so sessions started
   together wait for one install, and points `BUN_TMPDIR` at `codemode/.install-tmp`, removed
   when the install ends and before the next one.
+- Claude Code installs a plugin's root `package.json` itself when a lockfile sits beside it: it
+  writes a `package.json` and lockfile of its own with every list, `devDependencies` included, and
+  runs `npm ci --ignore-scripts` in a temporary directory, so a root `.npmrc` (`omit=dev`) is never
+  read. That put the dev tooling (95 MB) in every installed version. It refuses a `package.json`
+  that sets `overrides` and installs nothing, with no error shown (Claude Code 2.1.332, measured
+  with an isolated `CLAUDE_CONFIG_DIR`: 95 MB of `node_modules` without it, none with
+  `"overrides": {}`, the plugin enabled). npm treats an empty `overrides` as none, so the dev
+  workflow is unchanged. `install.ts` runs `bun install --production`, so dev dependencies never reach the server's either.
+- Claude Code keeps every version it installs under `plugins/cache/<marketplace>/codemode/<version>/`
+  and removed none: with `codemode/node_modules` (2.1 GB apparent, hardlinked from Bun's cache, so a
+  version costs new disk only when that cache changed meanwhile) the laptop ran down to 1.8 GB free
+  (seen). So the install that ran for a version then removes the older version directories
+  (`prune.ts`), only when its own root is a semver directory under a `plugins/cache/` path, never
+  a link, and only those no process holds: no `/proc/<pid>/cwd`, `exe`, `fd/*` or `maps` path
+  under it, and no `.in_use/<pid>` marker (Claude Code's own, one per session) whose process runs.
+  A version still held then stays until the next version's install. It logs to stderr and never
+  fails the install.
 - The server is spawned by its absolute path: a `pkill -f "bun server.ts"` once killed every
   session's server at once.
 - Long output arrives whole: the engine cuts a long result to a `<persisted-output>` preview (Bash's

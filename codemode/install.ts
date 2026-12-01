@@ -7,10 +7,12 @@
 // binaries were in; Bun left every package it was unpacking half-written under
 // /tmp for good, 4.5 GB of them in a morning (seen). So one install runs at a
 // time, the others wait for it, and Bun unpacks into a directory of our own
-// that goes once the install ends.
+// that goes once the install ends. Then the plugin's older versions go
+// (prune.ts).
 
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
+import { pruneOldVersions } from './prune.ts'
 
 type Installed = { ran: boolean; exitCode: number; stderr: string }
 
@@ -18,7 +20,8 @@ const LOCK_OWNER = 'pid'
 const POLL_MS = 250
 // A lock with no owner written yet is still being taken, unless it is this old.
 const OWNERLESS_LOCK_MS = 10_000
-const INSTALL_COMMAND = ['bun', 'install', '--frozen-lockfile']
+// --production: the server needs its dependencies alone.
+const INSTALL_COMMAND = ['bun', 'install', '--frozen-lockfile', '--production']
 const STDERR_CHARACTERS = 2_000
 
 export const INSTALLED_MARKER = join('node_modules', '.codemode-installed')
@@ -145,5 +148,11 @@ if (import.meta.main) {
   if (installed.exitCode !== 0) {
     process.stderr.write(installed.stderr)
     process.exit(installed.exitCode)
+  }
+
+  // Once per version, by the install that ran: the versions before it go once
+  // nothing holds them. A prune that fails never fails the install.
+  if (installed.ran) {
+    pruneOldVersions(dirname(import.meta.dir))
   }
 }

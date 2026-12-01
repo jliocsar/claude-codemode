@@ -77,4 +77,6 @@ claude plugin install codemode@claude-codemode
 Or from inside a session: `/plugin marketplace add jliocsar/claude-codemode`, then
 `/plugin install codemode@claude-codemode`.
 
-The server's dependencies install themselves on the first session start.
+The server's dependencies install themselves on the first session start. That first start also
+removes older codemode versions from Claude Code's plugin cache (`~/.claude/plugins/cache`), unless
+a running process or session still uses them.
